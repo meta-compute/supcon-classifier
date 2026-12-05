@@ -1,0 +1,12 @@
+torch>=2.2
+torchvision
+timm>=1.0
+numpy
+pandas
+scikit-learn
+matplotlib
+Pillow
+PyYAML
+umap-learn
+jupyter
+pytest

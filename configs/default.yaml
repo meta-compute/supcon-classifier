@@ -1,0 +1,65 @@
+seed: 42
+device: auto
+image_size: 224
+classes: [brittle, mixed, ductile]
+output_dir: outputs
+
+normalization:
+  mean: [0.485, 0.456, 0.406]
+  std: [0.229, 0.224, 0.225]
+  crop_pct: 0.95
+
+data:
+  image_root: images
+  min_expected_per_class: 50
+  balance_seed: 42
+  split_seed: 42
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  group_regex: null
+  manifest_dir: outputs/manifests
+
+model:
+  timm_name: tiny_vit_21m_224.in1k
+  # Read-only starting weights. The 3-class head.fc is ignored.
+  checkpoint_path: "C:/Vishnu/phD/repos/sem-fracture-deep-learning/results/tinyvit_21m/checkpoints/tinyvit_21m_best.pth"
+  projection_dim: 128
+  projection_hidden_dim: null
+  freeze_backbone: false
+
+training:
+  batch_size: 48
+  samples_per_class: 16
+  temperature: 0.07
+  epochs: 30
+  learning_rate: 0.0001
+  backbone_learning_rate: 0.00001
+  weight_decay: 0.05
+  max_grad_norm: 1.0
+  mixed_precision: true
+  early_stopping_patience: 8
+  num_workers: 0
+  max_steps_per_epoch: null
+  max_val_batches: null
+
+augmentation:
+  horizontal_flip: true
+  vertical_flip: true
+  rotation_degrees: 15
+  crop_scale_min: 0.8
+  crop_scale_max: 1.0
+  brightness: 0.1
+  contrast: 0.1
+  gaussian_noise_std: 0.02
+
+evaluation:
+  batch_size: 16
+  episodes: 100
+  shots: [1, 2, 5]
+  episode_seed: 42
+  umap: true
+  tsne: false
+
+inference:
+  rejection_percentile: 5
