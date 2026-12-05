@@ -13,9 +13,7 @@ from src.training.checkpoint import (
     save_training_checkpoint,
 )
 
-SUPPLIED_CHECKPOINT = Path(
-    r"C:\Vishnu\phD\repos\sem-fracture-deep-learning\results\tinyvit_21m\checkpoints\tinyvit_21m_best.pth"
-)
+SUPPLIED_CHECKPOINT = Path(__file__).resolve().parents[1] / "checkpoints" / "tinyvit_21m_best.pth"
 
 
 def test_classifier_keys_are_removed_from_backbone_weights():

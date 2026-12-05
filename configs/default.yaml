@@ -22,8 +22,8 @@ data:
 
 model:
   timm_name: tiny_vit_21m_224.in1k
-  # Read-only starting weights. The 3-class head.fc is ignored.
-  checkpoint_path: "C:/Vishnu/phD/repos/sem-fracture-deep-learning/results/tinyvit_21m/checkpoints/tinyvit_21m_best.pth"
+  # Read-only starting weights inside this repo. The 3-class head.fc is ignored.
+  checkpoint_path: checkpoints/tinyvit_21m_best.pth
   projection_dim: 128
   projection_hidden_dim: null
   freeze_backbone: false

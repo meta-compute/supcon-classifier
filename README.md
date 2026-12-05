@@ -8,7 +8,7 @@ The classes are brittle, mixed, and ductile. Mixed is not assumed to form one co
 
 Training starts from:
 
-`C:/Vishnu/phD/repos/sem-fracture-deep-learning/results/tinyvit_21m/checkpoints/tinyvit_21m_best.pth`
+`checkpoints/tinyvit_21m_best.pth`
 
 That file is a timm `tiny_vit_21m_224.in1k` checkpoint. Its `model_state_dict` still contains a 3-class classifier, `head.fc` with shape `[3, 576]`. The loader builds TinyViT with `num_classes=0`, which removes that classifier, and loads every remaining backbone tensor, including `head.norm`. The image representation is the 576-dimensional pre-logit vector. A new projection MLP is created on top of it and is not taken from this file.
 
