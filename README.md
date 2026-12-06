@@ -63,17 +63,16 @@ The backbone and the projection head have separate AdamW learning rates. The bac
 
 The best checkpoint is the lowest validation contrastive loss. Early stopping uses `training.early_stopping_patience`.
 
-## Embedding and few-shot evaluation
+## Validation and test statistics
 
-Evaluation compares three spaces on the same test images:
+`evaluate_embeddings` reports cluster statistics for the validation split and the test split. Training images are not included. The scatter plot uses UMAP when `umap-learn` is installed, and t-SNE otherwise.
 
-- the original TinyViT backbone
-- the fine-tuned backbone
-- the fine-tuned projection
+`evaluate_few_shot` does not sample the training set. There is no classification head, so each class is represented by the average validation embedding:
 
-The original file has no contrastive projection, so a randomly initialised projection is not reported as a result. Metrics are silhouette score, intra-class cosine distance, inter-class cosine distance, class-wise spread, and nearest-neighbour accuracy. Neighbours for a test image come from the training embeddings. The scatter plot uses UMAP when `umap-learn` is installed, and t-SNE otherwise. Set `evaluation.tsne: true` and `evaluation.umap: false` to force t-SNE.
+- Validation accuracy is leave-one-out within the validation split.
+- Test accuracy scores every test image against those validation prototypes.
 
-Few-shot episodes draw 1, 2, or 5 support images per class from the training split, average their normalised embeddings into a class prototype, and assign every test image to the prototype with the highest cosine similarity. The same episodes are reused for all three embedding spaces. Test images are never used as support. The report gives mean and standard deviation of accuracy and macro F1, per-class precision and recall, and a confusion matrix summed over episodes.
+Both the backbone embedding and the projection embedding are reported. The training images used to fit the network are not part of either table.
 
 ## Unseen images
 

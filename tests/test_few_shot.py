@@ -4,6 +4,9 @@ import torch
 from src.evaluation.few_shot import (
     build_episode_plan,
     class_prototypes,
+    loo_prototype_predictions,
+    predict_from_prototypes,
+    prototypes_from_labeled,
     run_episode,
 )
 from src.evaluation.metrics import embedding_geometry
@@ -29,6 +32,18 @@ def test_prototypes_are_normalised_means_and_assign_the_nearest_class():
     assert result["accuracy"] == 1.0
     assert result["macro_f1"] == 1.0
     assert result["confusion"].tolist() == [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+
+
+def test_heldout_predictions_use_only_the_supplied_split():
+    embeddings = np.array(
+        [[1.0, 0.0], [0.9, 0.1], [0.0, 1.0], [0.1, 0.9], [-1.0, 0.0], [-0.9, 0.1]],
+        dtype=np.float32,
+    )
+    labels = np.array([0, 0, 1, 1, 2, 2])
+    predicted = loo_prototype_predictions(embeddings, labels, CLASSES)
+    assert list(predicted) == ["brittle", "brittle", "mixed", "mixed", "ductile", "ductile"]
+    prototypes = prototypes_from_labeled(embeddings, labels, CLASSES)
+    assert predict_from_prototypes(np.array([[0.2, 0.8]], dtype=np.float32), prototypes, CLASSES)[0] == "mixed"
 
 
 def test_episode_plan_is_identical_and_stays_inside_the_training_labels():
