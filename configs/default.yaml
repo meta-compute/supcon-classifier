@@ -31,14 +31,16 @@ model:
 training:
   batch_size: 48
   samples_per_class: 16
-  temperature: 0.07
-  epochs: 30
-  learning_rate: 0.0001
-  backbone_learning_rate: 0.00001
-  weight_decay: 0.05
+  # Slightly higher temperature keeps the contrastive loss from peaking too early.
+  temperature: 0.1
+  epochs: 40
+  # Slower than the first run. The 300-image training split was memorised by epoch 5.
+  learning_rate: 0.00005
+  backbone_learning_rate: 0.000001
+  weight_decay: 0.1
   max_grad_norm: 1.0
   mixed_precision: true
-  early_stopping_patience: 8
+  early_stopping_patience: 12
   num_workers: 0
   max_steps_per_epoch: null
   max_val_batches: null

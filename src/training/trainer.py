@@ -103,13 +103,14 @@ class ContrastiveTrainer:
             int(self.config.training.num_workers),
             two_views=True,
         )
-        val_loader = _loader(
+        val_loader = _full_loader(
             val_frame,
             build_transforms(self.config, train=False),
-            samples_per_class,
-            int(self.config.seed),
             int(self.config.training.num_workers),
-            two_views=False,
+        )
+        print(
+            f"Training images: {len(train_frame)}. "
+            f"Validation loss uses all {len(val_frame)} validation images."
         )
         optimizer = build_optimizer(
             model,
@@ -201,6 +202,22 @@ def build_optimizer(model, learning_rate: float, backbone_learning_rate: float, 
         groups.append({"params": backbone_params, "lr": backbone_learning_rate})
     groups.append({"params": projection_params, "lr": learning_rate})
     return torch.optim.AdamW(groups, weight_decay=weight_decay)
+
+
+def _full_loader(frame, transform, num_workers):
+    """One deterministic pass over every validation image.
+
+    The balanced training sampler holds out a remainder. Validation should
+    score the whole split so early stopping is not decided by 16 of 21 images.
+    """
+    dataset = FractureDataset(frame, transform, two_views=False)
+    return DataLoader(
+        dataset,
+        batch_size=len(dataset),
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=torch.cuda.is_available(),
+    )
 
 
 def _loader(frame, transform, samples_per_class, seed, num_workers, two_views):
