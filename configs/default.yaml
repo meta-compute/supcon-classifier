@@ -19,6 +19,8 @@ data:
   test_ratio: 0.15
   group_regex: null
   manifest_dir: outputs/manifests
+  # Create extra mixed training views so train can use the larger brittle and ductile sets.
+  augment_mixed: true
 
 model:
   timm_name: tiny_vit_21m_224.in1k

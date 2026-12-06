@@ -29,7 +29,7 @@ images/
 
 Supported files are png, jpg, jpeg, tif, tiff, bmp, and webp. Files in nested folders, including `images/mixed/augmented/`, are ignored. Nothing in those folders is deleted or edited.
 
-Balancing uses the smallest class count. With 822 brittle, 143 mixed, and 996 ductile images directly in the class folders, each class contributes 143 images. Selection uses `data.balance_seed`. If a class has fewer images than `data.min_expected_per_class`, the summary reports the real count and does not invent images.
+Balancing starts from the smallest real class count. With 822 brittle, 143 mixed, and 996 ductile images directly in the class folders, validation and test stay at that real balanced split. When `data.augment_mixed` is true, the remaining real brittle and ductile images are added to training, and morphology-preserving copies of the mixed training images are written to `images/mixed/augmented/` until the three training classes have the same count. Original files are not edited. Augmentations are not created for validation or test images, and those splits stay real.
 
 The balanced pool is then split 70% / 15% / 15%, stratified by class, with `data.split_seed`. No image is placed in more than one split. The trainer reads only the train and validation rows. Set `data.group_regex` when specimen metadata is available; images that share a group stay in one split. The pattern should expose the group as the named group `group` or as the first capture.
 
