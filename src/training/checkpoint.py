@@ -26,8 +26,9 @@ def save_training_checkpoint(
     val_loss: float,
     protected_checkpoint: str | Path | None,
     metadata: dict,
+    training_method: str = "supervised_contrastive",
 ) -> None:
-    """Atomically save a contrastive checkpoint."""
+    """Atomically save a training checkpoint."""
     destination = Path(path)
     assert_not_protected(destination, protected_checkpoint)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -35,7 +36,7 @@ def save_training_checkpoint(
         "model_state_dict": model.state_dict(),
         "epoch": int(epoch),
         "val_loss": float(val_loss),
-        "training_method": "supervised_contrastive",
+        "training_method": training_method,
         "timm_name": model.timm_name,
         "embedding_dim": int(model.embedding_dim),
         "projection_dim": int(model.projection_dim),
@@ -51,7 +52,7 @@ def load_training_checkpoint(path: str | Path, device: torch.device | str = "cpu
     """Rebuild the encoder and load backbone plus projection weights."""
     checkpoint_path = Path(path)
     if not checkpoint_path.is_file():
-        raise FileNotFoundError(f"Contrastive checkpoint not found: {checkpoint_path}")
+        raise FileNotFoundError(f"Training checkpoint not found: {checkpoint_path}")
     try:
         payload = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     except TypeError:

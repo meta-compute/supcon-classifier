@@ -63,6 +63,39 @@ The backbone and the projection head have separate AdamW learning rates. The bac
 
 The best checkpoint is the lowest validation contrastive loss. Early stopping uses `training.early_stopping_patience`.
 
+## CE + Triplet experiment
+
+`configs/ce_triplet.yaml` runs a separate CE + cosine semi-hard triplet experiment. It keeps the TinyViT backbone, pretrained classifier initialization, 128-dimensional normalized projection, augmentations, split manifest, and balanced 16-per-class sampler. The training objective is `CE + 1.0 * triplet`, with margin `0.2`. For each anchor the loss uses its nearest same-class positive and nearest negative farther than that positive but inside the margin. When no semi-hard negative exists, it uses the nearest farther negative and records that fallback; anchors without a positive or farther negative contribute zero triplets.
+
+If the shared manifest is missing, prepare it once; this guard leaves an existing manifest untouched. Then launch the experiment:
+
+```text
+python -c "from pathlib import Path; from src.utils.config import load_config; from src.data.preparation import prepare_dataset; p=Path('outputs/manifests/split_manifest.csv'); p.exists() or prepare_dataset(load_config('configs/ce_triplet.yaml'))"
+python scripts/train_ce_triplet.py
+```
+
+Training selects the best checkpoint using validation macro F1, stops after seven stale epochs, then evaluates classification and retrieval on the held-out test split. It does not tune on test data. The SupCon notebook and `ContrastiveTrainer` remain available and write to their existing output directory. The new output tree is isolated:
+
+```text
+outputs/ce_triplet/
+  config.yaml
+  checkpoints/{best.pt,last.pt}
+  history/{training_history.csv,triplet_mining.jsonl}
+  metrics/{test_metrics.json,confusion_matrix.csv}
+  retrieval/test_retrieval.json
+  figures/{loss_curves.png,test_confusion_matrix.png,test_embeddings_pca.png}
+```
+
+Run image-to-image search with:
+
+```text
+python scripts/retrieve_ce_triplet.py QUERY_IMAGE REFERENCE_DIRECTORY --top-k 5
+```
+
+The utility returns reference paths, cosine similarity, and the model-predicted class. Test retrieval reports Recall@1/5, mAP@R, per-class metrics, and mean positive/negative cosine distances; test images are used as both queries and gallery, with each query's self-match removed.
+
+The existing split manifest keeps exact image paths disjoint, and generated mixed augmentations are training-only with the source `group_id`. Set `data.group_regex` to specimen metadata to keep distinct views from the same specimen together. With the default `null`, separate images from one specimen may cross splits; image names alone are not enough to verify or repair that grouping.
+
 ## Validation and test statistics
 
 `evaluate_embeddings` reports cluster statistics for the validation split and the test split. Training images are not included. The scatter plot uses UMAP when `umap-learn` is installed, and t-SNE otherwise.

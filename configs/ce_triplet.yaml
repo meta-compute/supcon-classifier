@@ -1,0 +1,68 @@
+seed: 42
+device: auto
+image_size: 224
+classes: [brittle, mixed, ductile]
+output_dir: outputs/ce_triplet
+
+normalization:
+  mean: [0.485, 0.456, 0.406]
+  std: [0.229, 0.224, 0.225]
+  crop_pct: 0.95
+
+data:
+  image_root: images
+  min_expected_per_class: 50
+  balance_seed: 42
+  split_seed: 42
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  group_regex: null
+  manifest_dir: outputs/manifests
+  augment_mixed: true
+  train_real_only: false
+
+model:
+  timm_name: tiny_vit_21m_224.in1k
+  checkpoint_path: checkpoints/tinyvit_21m_best.pth
+  projection_dim: 128
+  projection_hidden_dim: null
+  freeze_backbone: false
+
+training:
+  batch_size: 48
+  samples_per_class: 16
+  epochs: 35
+  learning_rate: 0.00005
+  backbone_learning_rate: 0.00001
+  projection_learning_rate: 0.00005
+  classifier_learning_rate: 0.00001
+  weight_decay: 0.1
+  max_grad_norm: 1.0
+  mixed_precision: true
+  early_stopping_patience: 7
+  num_workers: 0
+  max_steps_per_epoch: null
+  max_val_batches: null
+  class_weights: null
+  lambda_triplet: 1.0
+  triplet_margin: 0.2
+  triplet_distance: cosine
+  triplet_mining: semi_hard
+  normalize_embeddings: true
+
+augmentation:
+  horizontal_flip: true
+  vertical_flip: true
+  rotation_degrees: 15
+  crop_scale_min: 0.8
+  crop_scale_max: 1.0
+  brightness: 0.1
+  contrast: 0.1
+  gaussian_noise_std: 0.02
+
+evaluation:
+  batch_size: 16
+  retrieval_k: [1, 5]
+  umap: true
+  tsne: false
