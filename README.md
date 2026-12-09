@@ -76,7 +76,7 @@ Both the backbone embedding and the projection embedding are reported. The train
 
 ## Unseen images
 
-`FracturePredictor` loads a contrastive checkpoint, embeds the reference images, and compares one new image with the three prototypes. Choose `embedding_type="backbone"` or `embedding_type="projection"`. One, two, or five references per class are the same call with longer lists.
+`FracturePredictor` loads a contrastive checkpoint, embeds the reference images, and compares one new image with the three prototypes. `predict_directory` scores every image in a folder and returns a table. For a new folder, the reference is every real training image, with augmented copies excluded. Validation prototypes stay the reference for held-out scoring. The checkpoint is the contrastive training file. The notebook uses `outputs/checkpoints/best.pt` when that file is present. `checkpoints/tinyvit_21m_best.pth` is only the starting TinyViT classifier. Choose `embedding_type="backbone"` or `embedding_type="projection"`. One, two, or five references per class are the same call with longer lists.
 
 The printed numbers are cosine similarities, not probabilities. The confidence indicator is based on the gap between the best and second-best similarity: high at or above 0.15, medium from 0.05 up to 0.15, and low below 0.05. Distance to the closest prototype is `1 - cosine`.
 

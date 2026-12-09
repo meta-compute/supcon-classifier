@@ -2,7 +2,7 @@ seed: 42
 device: auto
 image_size: 224
 classes: [brittle, mixed, ductile]
-output_dir: outputs
+output_dir: outputs/ce_supcon
 
 normalization:
   mean: [0.485, 0.456, 0.406]
@@ -21,6 +21,8 @@ data:
   manifest_dir: outputs/manifests
   # Create extra mixed training views so train can use the larger brittle and ductile sets.
   augment_mixed: true
+  # Contrastive-plus-classifier training uses each real fracture once.
+  train_real_only: true
 
 model:
   timm_name: tiny_vit_21m_224.in1k
@@ -38,7 +40,10 @@ training:
   epochs: 35
   # Slower than the first run. The 300-image training split was memorised by epoch 5.
   learning_rate: 0.00005
-  backbone_learning_rate: 0.000001
+  backbone_learning_rate: 0.00001
+  classifier_learning_rate: 0.00001
+  # Cross-entropy stays the main term. This scales the contrastive loss.
+  lambda_supcon: 0.1
   weight_decay: 0.1
   max_grad_norm: 1.0
   mixed_precision: true

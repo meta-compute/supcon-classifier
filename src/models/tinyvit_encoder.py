@@ -36,6 +36,8 @@ class TinyViTEncoder(nn.Module):
         projection_dim: int = 128,
         projection_hidden_dim: int | None = None,
         freeze_backbone: bool = False,
+        num_classes: int = 3,
+        class_names: list[str] | None = None,
     ):
         super().__init__()
         self.timm_name = timm_name
@@ -45,11 +47,16 @@ class TinyViTEncoder(nn.Module):
         self.projection = ProjectionHead(self.embedding_dim, hidden_dim, int(projection_dim))
         self.projection_dim = int(projection_dim)
         self.projection_hidden_dim = hidden_dim
+        self.classifier = nn.Linear(self.embedding_dim, int(num_classes))
+        self.class_names = [str(name) for name in (class_names or ["brittle", "mixed", "ductile"])]
         self.freeze_backbone = bool(freeze_backbone)
+        self.has_trained_classifier = False
         self.pretrained_checkpoint_path = None
         if checkpoint_path is not None:
             report = load_backbone_weights(self.backbone, checkpoint_path)
             self.pretrained_checkpoint_path = report["path"]
+            if load_classifier_weights(self.classifier, checkpoint_path, self.class_names):
+                self.has_trained_classifier = True
         if self.freeze_backbone:
             for parameter in self.backbone.parameters():
                 parameter.requires_grad = False
@@ -97,6 +104,54 @@ def backbone_state_dict(payload) -> dict[str, torch.Tensor]:
             continue
         cleaned[name] = value
     return cleaned
+
+
+def load_classifier_weights(
+    classifier: nn.Linear,
+    checkpoint_path: str | Path,
+    class_names: list[str],
+) -> bool:
+    """Copy ``head.fc`` into our classifier, in this project's class order.
+
+    The supplied TinyViT file orders its rows brittle, ductile, mixed.
+    Training labels here are brittle, mixed, ductile. The rows are permuted
+    to match ``class_names`` when the checkpoint stores ``class_to_idx``.
+    """
+    path = Path(checkpoint_path)
+    try:
+        payload = torch.load(path, map_location="cpu", weights_only=False)
+    except TypeError:
+        payload = torch.load(path, map_location="cpu")
+    state = payload.get("model_state_dict", payload) if isinstance(payload, dict) else None
+    if not isinstance(state, dict):
+        return False
+    weight = state.get("head.fc.weight")
+    bias = state.get("head.fc.bias")
+    if not torch.is_tensor(weight) or not torch.is_tensor(bias):
+        return False
+    if weight.ndim != 2 or weight.shape[1] != classifier.in_features:
+        raise RuntimeError(
+            f"Classifier weight in {path} has shape {tuple(weight.shape)}; "
+            f"expected [classes, {classifier.in_features}]."
+        )
+    if weight.shape[0] != classifier.out_features:
+        raise RuntimeError(
+            f"Classifier in {path} has {weight.shape[0]} classes; "
+            f"this model expects {classifier.out_features}."
+        )
+    index = payload.get("class_to_idx") if isinstance(payload, dict) else None
+    if isinstance(index, dict):
+        lookup = {str(name).casefold(): int(row) for name, row in index.items()}
+        missing = [name for name in class_names if name.casefold() not in lookup]
+        if missing:
+            raise KeyError(f"Checkpoint class_to_idx has no row for {missing}")
+        order = [lookup[name.casefold()] for name in class_names]
+        weight = weight[order]
+        bias = bias[order]
+    with torch.no_grad():
+        classifier.weight.copy_(weight)
+        classifier.bias.copy_(bias)
+    return True
 
 
 def load_backbone_weights(backbone: nn.Module, checkpoint_path: str | Path) -> dict:

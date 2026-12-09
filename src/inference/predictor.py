@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
 import torch
 from PIL import Image
 
@@ -65,11 +66,13 @@ class FracturePredictor:
         class_names: list[str] | None = None,
         rejection_threshold: float | None = None,
         device: torch.device | str | None = None,
+        field_size: int = 500,
     ):
         if embedding_type not in ("backbone", "projection"):
             raise ValueError("embedding_type must be 'backbone' or 'projection'")
         self.embedding_type = embedding_type
         self.rejection_threshold = rejection_threshold
+        self.field_size = int(field_size)
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self._payload = {}
         if encoder is None:
@@ -85,6 +88,7 @@ class FracturePredictor:
         self.encoder = encoder.to(self.device) if isinstance(encoder, torch.nn.Module) else encoder
         if isinstance(self.encoder, torch.nn.Module):
             self.encoder.eval()
+        self.use_classifier = bool(getattr(self.encoder, "has_trained_classifier", False))
         self.class_names = [str(name) for name in (class_names or ["brittle", "mixed", "ductile"])]
         self.transform = transform if transform is not None else (
             build_transforms(config, train=False) if config is not None else None
@@ -93,11 +97,25 @@ class FracturePredictor:
             raise ValueError("A transform or a training checkpoint with preprocessing metadata is required")
         self.prototypes = None
         self.reference_paths: set[Path] = set()
+        self.reference_examples: dict[str, Path] = {}
 
-    def build_reference_set(self, reference_images: dict[str, list[str] | str]) -> dict[str, int]:
-        """Embed the labelled references and store one prototype per class."""
+    def build_reference_set(
+        self,
+        reference_images: dict[str, list[str] | str],
+        batch_size: int = 16,
+        examples_per_class: int | None = None,
+    ) -> dict[str, int]:
+        """Embed the labelled references and store one prototype per class.
+
+        ``examples_per_class=1`` keeps the single real image closest to that
+        class mean. The prototype is that image, not an average of the pool.
+        """
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
+        if examples_per_class not in (None, 1):
+            raise ValueError("examples_per_class must be 1 or omitted")
         canonical = {name.casefold(): name for name in self.class_names}
-        collected: dict[str, list[torch.Tensor]] = {name: [] for name in self.class_names}
+        ordered: list[tuple[str, Path]] = []
         paths: set[Path] = set()
         for raw_name, raw_paths in reference_images.items():
             key = str(raw_name).casefold()
@@ -111,14 +129,27 @@ class FracturePredictor:
                 if path in paths:
                     raise ValueError(f"Reference image is repeated: {path}")
                 paths.add(path)
-                collected[class_name].append(self._embed_path(path))
+                ordered.append((class_name, path))
+        collected: dict[str, list[torch.Tensor]] = {name: [] for name in self.class_names}
+        path_lists: dict[str, list[Path]] = {name: [] for name in self.class_names}
+        for start in range(0, len(ordered), batch_size):
+            chunk = ordered[start : start + batch_size]
+            vectors = self._embed_paths([path for _, path in chunk])
+            for index, (class_name, path) in enumerate(chunk):
+                collected[class_name].append(vectors[index])
+                path_lists[class_name].append(path)
         missing = [name for name, vectors in collected.items() if not vectors]
         if missing:
             raise ValueError(f"Each class needs at least one reference image. Missing: {missing}")
         stacked = {name: torch.stack(vectors, dim=0) for name, vectors in collected.items()}
+        if examples_per_class == 1:
+            stacked, paths, examples = _one_example_per_class(stacked, path_lists)
+            self.reference_examples = examples
+        else:
+            self.reference_examples = {}
         self.prototypes = class_prototypes(stacked)
         self.reference_paths = paths
-        return {name: len(vectors) for name, vectors in collected.items()}
+        return {name: int(vectors.shape[0]) for name, vectors in stacked.items()}
 
     def predict(self, image_path: str | Path) -> Prediction:
         """Score one unseen image against the reference prototypes."""
@@ -135,6 +166,134 @@ class FracturePredictor:
         query = self._embed_path(path).unsqueeze(0)
         similarities = cosine_to_prototypes(query, self.prototypes, self.class_names)[0]
         return self._prediction(path.name, similarities)
+
+    def build_reference_set_from_split(
+        self,
+        config: Config,
+        split: str = "val",
+        batch_size: int = 16,
+        examples_per_class: int | None = None,
+    ) -> dict[str, int]:
+        """Use the real images in one manifest split as the class references.
+
+        Augmented copies are excluded, so each real fracture counts once.
+        ``examples_per_class=1`` selects the training image closest to the
+        class mean and uses that photograph as the prototype.
+        """
+        from src.data.preparation import load_split_manifest
+
+        frame = load_split_manifest(config)
+        if "augmented" in frame.columns:
+            is_augmented = frame["augmented"].map(lambda value: str(value).lower() == "true")
+            frame = frame.loc[~is_augmented]
+        frame = frame[frame["split"] == split]
+        if frame.empty:
+            raise RuntimeError(f"No real images found in the {split} split")
+        references = {
+            class_name: frame.loc[frame["class_name"] == class_name, "image_path"].tolist()
+            for class_name in self.class_names
+        }
+        return self.build_reference_set(
+            references,
+            batch_size=batch_size,
+            examples_per_class=examples_per_class,
+        )
+
+    def predict_batch(self, image_paths: list[str | Path], batch_size: int = 16) -> pd.DataFrame:
+        """Score many images and return one row per file.
+
+        Images that were used as references are listed but not classified.
+        """
+        if self.prototypes is None:
+            raise RuntimeError("Call build_reference_set before predict_batch")
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
+        paths = [Path(path).resolve() for path in image_paths]
+        missing = [path for path in paths if not path.is_file()]
+        if missing:
+            raise FileNotFoundError(f"Unseen image not found: {missing[0]}")
+        rows = []
+        scorable = [path for path in paths if path not in self.reference_paths]
+        embedded: dict[Path, torch.Tensor] = {}
+        for start in range(0, len(scorable), batch_size):
+            chunk = scorable[start : start + batch_size]
+            vectors = self._embed_paths(chunk)
+            similarities = cosine_to_prototypes(vectors, self.prototypes, self.class_names)
+            for path, scores in zip(chunk, similarities):
+                embedded[path] = scores
+        for path in paths:
+            if path in self.reference_paths:
+                rows.append(
+                    {
+                        "image": path.name,
+                        "path": str(path),
+                        "predicted_class": "",
+                        "confidence_indicator": "reference",
+                        "closest_prototype_distance": None,
+                        **{f"similarity_{name}": None for name in self.class_names},
+                        "embedding_type": self.embedding_type,
+                        "note": "This file is one of the reference images and was not scored.",
+                    }
+                )
+                continue
+            prediction = self._prediction(path.name, embedded[path])
+            row = {
+                "image": prediction.image,
+                "path": str(path),
+                "predicted_class": prediction.predicted_class,
+                "confidence_indicator": prediction.confidence_indicator,
+                "closest_prototype_distance": prediction.closest_prototype_distance,
+                "embedding_type": prediction.embedding_type,
+                "note": prediction.note,
+            }
+            for class_name, score in prediction.similarities.items():
+                row[f"similarity_{class_name.casefold()}"] = score
+            rows.append(row)
+        return pd.DataFrame(rows)
+
+    def predict_directory(self, directory: str | Path, batch_size: int = 16) -> pd.DataFrame:
+        """Score every image stored directly in a folder."""
+        folder = Path(directory)
+        if not folder.is_dir():
+            raise FileNotFoundError(f"Image folder not found: {folder}")
+        paths = sorted(
+            path for path in folder.iterdir() if path.is_file() and path.suffix.lower() in _IMAGE_EXTENSIONS
+        )
+        if not paths:
+            raise FileNotFoundError(f"No images found in {folder}")
+        if self.use_classifier:
+            return self._predict_directory_classifier(paths, batch_size=batch_size)
+        return self.predict_batch(paths, batch_size=batch_size)
+
+    @torch.no_grad()
+    def _predict_directory_classifier(self, paths: list[Path], batch_size: int) -> pd.DataFrame:
+        """Score a folder with the brittle/mixed/ductile classifier head."""
+        rows = []
+        for start in range(0, len(paths), batch_size):
+            chunk = paths[start : start + batch_size]
+            tensors = []
+            for path in chunk:
+                with Image.open(path) as image:
+                    matched = _match_training_field(image.convert("RGB"), self.field_size)
+                    tensors.append(self.transform(matched))
+            batch = torch.stack(tensors, dim=0).to(self.device)
+            backbone, _projection = self.encoder.extract(batch)
+            probabilities = torch.softmax(self.encoder.classifier(backbone), dim=-1).detach().cpu()
+            for path, scores in zip(chunk, probabilities):
+                prediction = self._prediction(path.name, scores)
+                row = {
+                    "image": prediction.image,
+                    "path": str(path),
+                    "predicted_class": prediction.predicted_class,
+                    "confidence_indicator": prediction.confidence_indicator,
+                    "closest_prototype_distance": None,
+                    "embedding_type": "classifier",
+                    "note": "Class probability from the trained classifier head.",
+                }
+                for class_name, score in prediction.similarities.items():
+                    row[f"probability_{class_name.casefold()}"] = score
+                rows.append(row)
+        return pd.DataFrame(rows)
 
     def calibrate_on_validation(self, validation_paths: list[str], validation_labels: list[str], percentile: float = 5.0) -> float:
         """Set the rejection threshold from correctly classified validation images.
@@ -207,13 +366,104 @@ class FracturePredictor:
     @torch.no_grad()
     def _embed_path(self, path: Path) -> torch.Tensor:
         with Image.open(path) as image:
-            rgb = image.convert("RGB")
+            rgb = _match_training_field(image.convert("RGB"), self.field_size)
         tensor = self.transform(rgb).unsqueeze(0).to(self.device)
         if isinstance(self.encoder, torch.nn.Module):
             vector = self.encoder.embed(tensor, embedding_type=self.embedding_type)
         else:
             vector = self.encoder.embed(tensor, embedding_type=self.embedding_type)
         return vector.squeeze(0).detach().cpu()
+
+    @torch.no_grad()
+    def _embed_paths(self, paths: list[Path]) -> torch.Tensor:
+        tensors = []
+        for path in paths:
+            with Image.open(path) as image:
+                matched = _match_training_field(image.convert("RGB"), self.field_size)
+                tensors.append(self.transform(matched))
+        batch = torch.stack(tensors, dim=0).to(self.device)
+        vectors = self.encoder.embed(batch, embedding_type=self.embedding_type)
+        return vectors.detach().cpu()
+
+
+_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
+
+
+def _one_example_per_class(
+    stacked: dict[str, torch.Tensor],
+    path_lists: dict[str, list[Path]],
+) -> tuple[dict[str, torch.Tensor], set[Path], dict[str, Path]]:
+    """Keep the support image nearest the class mean."""
+    chosen_vectors: dict[str, torch.Tensor] = {}
+    chosen_paths: dict[str, Path] = {}
+    for name, vectors in stacked.items():
+        mean = torch.nn.functional.normalize(vectors.float().mean(dim=0), dim=0)
+        scores = torch.nn.functional.normalize(vectors.float(), dim=-1) @ mean
+        index = int(torch.argmax(scores))
+        chosen_vectors[name] = vectors[index : index + 1]
+        chosen_paths[name] = path_lists[name][index]
+    return chosen_vectors, set(chosen_paths.values()), chosen_paths
+
+
+def _match_training_field(image: Image.Image, field_size: int) -> Image.Image:
+    """Centre-crop an oversized frame to the training image size.
+
+    Training SEMs are 500×500. A 1536×1094 export is squeezed much harder
+    when both are resized to 224, so the fracture texture is not comparable.
+    Images that are already at or below ``field_size`` are left unchanged.
+    """
+    if field_size <= 0:
+        return image
+    width, height = image.size
+    if width <= field_size and height <= field_size:
+        return image
+    side = min(field_size, width, height)
+    left = max(0, (width - side) // 2)
+    top = max(0, (height - side) // 2)
+    return image.crop((left, top, left + side, top + side))
+
+
+def resolve_contrastive_checkpoint(config: Config) -> Path:
+    """Find the supervised-contrastive checkpoint, not the original TinyViT file.
+
+    ``checkpoints/tinyvit_21m_best.pth`` is the pretrained classifier used to
+    start training. It has no projection head and is not selected here.
+    """
+    candidates = []
+    explicit = getattr(config, "contrastive_checkpoint", None)
+    if explicit:
+        candidates.append(config.resolve(explicit))
+    candidates.extend(
+        [
+            config.root / "checkpoints" / "contrastive_best.pt",
+            config.root / "checkpoints" / "best.pt",
+            Path(config.best_checkpoint),
+        ]
+    )
+    checked = []
+    for path in candidates:
+        checked.append(str(path))
+        if path.is_file() and _is_contrastive_checkpoint(path):
+            return path
+    raise FileNotFoundError(
+        "No supervised-contrastive checkpoint was found. "
+        "checkpoints/tinyvit_21m_best.pth is the original TinyViT classifier, not the contrastive model. "
+        "Put the training checkpoint at checkpoints/contrastive_best.pt. "
+        f"Looked in: {checked}"
+    )
+
+
+def _is_contrastive_checkpoint(path: Path) -> bool:
+    try:
+        payload = torch.load(path, map_location="cpu", weights_only=False)
+    except TypeError:
+        payload = torch.load(path, map_location="cpu")
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("training_method") == "supervised_contrastive":
+        return True
+    state = payload.get("model_state_dict", {})
+    return any(str(key).startswith("projection.") for key in state)
 
 
 def _as_list(value) -> list[str]:

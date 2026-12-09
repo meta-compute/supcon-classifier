@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from src.data.dataset import training_frames
-from src.data.preparation import prepare_dataset
+from src.data.preparation import load_split_manifest, prepare_dataset
 from src.data.sampler import ClassBalancedBatchSampler
 from tests.conftest import make_config, populate_classes, write_image
 
@@ -100,3 +100,16 @@ def test_balanced_batches_contain_each_class_once_per_slot():
         seen.extend(batch)
     assert len(seen) == len(set(seen))
     assert len(sampler) == 3
+
+
+def test_kaggle_manifest_paths_map_onto_local_images(tmp_path):
+    image = tmp_path / "images" / "brittle" / "sample.png"
+    write_image(image)
+    manifests = tmp_path / "outputs" / "manifests"
+    manifests.mkdir(parents=True)
+    recorded = "/kaggle/working/supcon-classifier/images/brittle/sample.png"
+    pd.DataFrame(
+        [{"image_path": recorded, "class_name": "brittle", "label": 0, "split": "val"}]
+    ).to_csv(manifests / "split_manifest.csv", index=False)
+    frame = load_split_manifest(make_config(tmp_path, tmp_path / "images", manifests))
+    assert frame.loc[0, "image_path"] == str(image.resolve())

@@ -60,14 +60,26 @@ def load_training_checkpoint(path: str | Path, device: torch.device | str = "cpu
     missing = [key for key in required if key not in payload]
     if missing:
         raise KeyError(f"Checkpoint {checkpoint_path} is missing keys: {missing}")
+    class_names = payload.get("class_names")
     model = TinyViTEncoder(
         checkpoint_path=None,
         timm_name=payload.get("timm_name", TIMM_NAME),
         projection_dim=int(payload["projection_dim"]),
         projection_hidden_dim=payload.get("projection_hidden_dim"),
         freeze_backbone=False,
+        num_classes=len(class_names) if class_names else 3,
+        class_names=list(class_names) if class_names else None,
     )
-    model.load_state_dict(payload["model_state_dict"])
+    state = payload["model_state_dict"]
+    incompatible = model.load_state_dict(state, strict=False)
+    unexpected = list(incompatible.unexpected_keys)
+    missing = [key for key in incompatible.missing_keys if not str(key).startswith("classifier.")]
+    if unexpected or missing:
+        raise RuntimeError(
+            f"Checkpoint {checkpoint_path} does not match the encoder. "
+            f"Missing keys: {missing[:12]}. Unexpected keys: {unexpected[:12]}."
+        )
+    model.has_trained_classifier = any(str(key).startswith("classifier.") for key in state)
     model.to(device)
     model.eval()
     return model, payload

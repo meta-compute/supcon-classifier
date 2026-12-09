@@ -6,7 +6,12 @@ import torch.nn.functional as F
 from PIL import Image
 from torchvision.transforms import ToTensor
 
-from src.inference.predictor import FracturePredictor
+from src.inference.predictor import (
+    FracturePredictor,
+    _match_training_field,
+    resolve_contrastive_checkpoint,
+)
+from src.utils.config import Config
 
 
 class ColourEncoder(torch.nn.Module):
@@ -88,3 +93,79 @@ def test_projection_embedding_type_is_selectable(tmp_path):
     assert seen["embedding_type"] == "projection"
     assert prediction.predicted_class == "Mixed"
     assert prediction.embedding_type == "projection"
+
+
+def test_predict_batch_scores_a_folder_and_skips_references(tmp_path):
+    references = {}
+    for class_name, colour in {
+        "brittle": (255, 0, 0),
+        "mixed": (0, 255, 0),
+        "ductile": (0, 0, 255),
+    }.items():
+        path = tmp_path / "references" / f"{class_name}.png"
+        _image(path, colour)
+        references[class_name] = [str(path)]
+    folder = tmp_path / "unseen"
+    _image(folder / "red.png", (255, 0, 0))
+    _image(folder / "green.png", (0, 255, 0))
+    predictor = FracturePredictor(
+        encoder=ColourEncoder(),
+        transform=ToTensor(),
+        class_names=["brittle", "mixed", "ductile"],
+        embedding_type="backbone",
+    )
+    predictor.build_reference_set(references)
+    table = predictor.predict_directory(folder)
+    assert list(table["image"]) == ["green.png", "red.png"]
+    assert list(table["predicted_class"]) == ["Mixed", "Brittle"]
+    included = predictor.predict_batch([references["brittle"][0], folder / "green.png"])
+    assert included.iloc[0]["confidence_indicator"] == "reference"
+    assert included.iloc[1]["predicted_class"] == "Mixed"
+
+
+def test_one_example_per_class_keeps_the_image_nearest_the_class_mean(tmp_path):
+    references = {}
+    for class_name, colours in {
+        "brittle": [(255, 0, 0), (250, 5, 0)],
+        "mixed": [(0, 255, 0), (0, 250, 10)],
+        "ductile": [(0, 0, 255), (10, 0, 250)],
+    }.items():
+        paths = []
+        for index, colour in enumerate(colours):
+            path = tmp_path / f"{class_name}_{index}.png"
+            _image(path, colour)
+            paths.append(str(path))
+        references[class_name] = paths
+    predictor = FracturePredictor(
+        encoder=ColourEncoder(),
+        transform=ToTensor(),
+        class_names=["brittle", "mixed", "ductile"],
+        embedding_type="backbone",
+        field_size=0,
+    )
+    counts = predictor.build_reference_set(references, examples_per_class=1)
+    assert counts == {"brittle": 1, "mixed": 1, "ductile": 1}
+    assert set(predictor.reference_examples) == {"brittle", "mixed", "ductile"}
+    query = tmp_path / "query.png"
+    _image(query, (255, 0, 0))
+    assert predictor.predict(query).predicted_class == "Brittle"
+
+
+def test_oversized_frames_are_centre_cropped_to_the_training_field():
+    image = Image.new("RGB", (1536, 1094), (10, 20, 30))
+    matched = _match_training_field(image, 500)
+    assert matched.size == (500, 500)
+    assert _match_training_field(Image.new("RGB", (500, 500)), 500).size == (500, 500)
+
+
+def test_resolve_contrastive_checkpoint_skips_the_original_classifier(tmp_path):
+    original = tmp_path / "checkpoints" / "tinyvit_21m_best.pth"
+    contrastive = tmp_path / "checkpoints" / "contrastive_best.pt"
+    original.parent.mkdir()
+    torch.save({"model_state_dict": {"head.fc.weight": torch.zeros(3, 4)}}, original)
+    torch.save({"training_method": "supervised_contrastive", "model_state_dict": {}}, contrastive)
+    config = Config(
+        {"best_checkpoint": str(tmp_path / "missing.pt"), "output_dir": "outputs"},
+        tmp_path,
+    )
+    assert resolve_contrastive_checkpoint(config) == contrastive.resolve()

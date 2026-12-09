@@ -6,6 +6,7 @@ from src.models.tinyvit_encoder import (
     TinyViTEncoder,
     backbone_state_dict,
     load_backbone_weights,
+    load_classifier_weights,
 )
 from src.training.checkpoint import (
     assert_not_protected,
@@ -71,6 +72,13 @@ def test_supplied_tinyvit_checkpoint_exposes_576d_features(tmp_path):
         payload["model_state_dict"]["head.norm.weight"],
     )
     assert not any(name.startswith("head.fc") for name in encoder.state_dict())
+    assert load_classifier_weights(
+        encoder.classifier, SUPPLIED_CHECKPOINT, ["brittle", "mixed", "ductile"]
+    )
+    original_head = payload["model_state_dict"]["head.fc.weight"]
+    assert torch.allclose(encoder.classifier.weight[0], original_head[0])
+    assert torch.allclose(encoder.classifier.weight[1], original_head[2])
+    assert torch.allclose(encoder.classifier.weight[2], original_head[1])
     with torch.no_grad():
         backbone, projection = encoder.extract(torch.randn(1, 3, 224, 224))
     assert tuple(backbone.shape) == (1, 576)

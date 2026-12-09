@@ -487,6 +487,20 @@ def _assert_no_leakage(records: list[dict]) -> None:
         raise RuntimeError(f"Group appears in multiple splits: {leaked[:3]}")
 
 
+def _relocate_recorded_path(value: str, root: Path) -> str:
+    """Map a path recorded on another machine onto this repository when possible."""
+    recorded = Path(str(value))
+    if recorded.is_file():
+        return str(recorded.resolve())
+    text = str(value).replace("\\", "/")
+    marker = "supcon-classifier/"
+    if marker in text:
+        local = (root / text.split(marker, 1)[1]).resolve()
+        if local.is_file():
+            return str(local)
+    return str(recorded)
+
+
 def load_split_manifest(config: Config) -> pd.DataFrame:
     """Read the split manifest written by :func:`prepare_dataset`."""
     path = config.resolve(config.data.manifest_dir) / "split_manifest.csv"
@@ -495,6 +509,9 @@ def load_split_manifest(config: Config) -> pd.DataFrame:
             f"Split manifest not found at {path}. Run prepare_dataset(config) first."
         )
     frame = pd.read_csv(path)
+    frame["image_path"] = [
+        _relocate_recorded_path(value, config.root) for value in frame["image_path"]
+    ]
     required = {"image_path", "class_name", "label", "split"}
     missing = required.difference(frame.columns)
     if missing:
