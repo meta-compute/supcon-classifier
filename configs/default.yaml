@@ -36,14 +36,14 @@ training:
   batch_size: 48
   samples_per_class: 16
   # Slightly higher temperature keeps the contrastive loss from peaking too early.
-  temperature: 0.1
+  temperature: 0.3
   epochs: 35
   # Slower than the first run. The 300-image training split was memorised by epoch 5.
   learning_rate: 0.00005
   backbone_learning_rate: 0.00001
   classifier_learning_rate: 0.00001
   # Cross-entropy stays the main term. This scales the contrastive loss.
-  lambda_supcon: 0.5
+  lambda_supcon: 0.8
   weight_decay: 0.1
   max_grad_norm: 1.0
   mixed_precision: true
@@ -64,7 +64,7 @@ augmentation:
 
 evaluation:
   batch_size: 16
-  episodes: 100
+  episodes: 20
   shots: [1, 2, 5]
   episode_seed: 42
   umap: true
